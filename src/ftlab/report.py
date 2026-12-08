@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -62,11 +63,52 @@ COLUMNS = [
 ]
 
 
-def render_table(rows: list[dict]) -> str:
-    head = "| " + " | ".join(c for c, _ in COLUMNS) + " |"
-    sep = "|" + "|".join("---" for _ in COLUMNS) + "|"
-    body = ["| " + " | ".join(f(r) for _, f in COLUMNS) + " |" for r in rows]
+METHOD_NAMES = {"full": "Full FT", "lora": "LoRA", "qlora": "QLoRA"}
+
+
+def _setup(r: dict) -> str:
+    return METHOD_NAMES.get(r["method"], r["method"]) + (" + GC" if r.get("grad_ckpt") else "")
+
+
+def _size(r: dict) -> str:
+    m = re.search(r"(\d+(?:\.\d+)?B)", _short_model(r))
+    return m.group(1) if m else _short_model(r)
+
+
+def _peak_vs_estimate(r: dict) -> str:
+    peak, est = r.get("peak_driver_gb"), (r.get("estimate") or {}).get("total")
+    return f"{'–' if peak is None else f'{peak:.1f}'}" + ("" if est is None else f" ({est:.1f})")
+
+
+# The table to present: one readable setup per row, measured peak next to the estimate, and
+# speed only for runs that finished. Every column is in COLUMNS, under "All measurements".
+COMPACT_COLUMNS = [
+    ("Setup", _setup),
+    ("Model", _size),
+    ("Tokens", lambda r: str(r["seq_len"])),
+    ("Status", lambda r: r["status"]),
+    ("Trainable", lambda r: _params(r.get("trainable_params") or (r.get("estimate") or {}).get("trainable"))),
+    ("Peak GB (estimate)", _peak_vs_estimate),
+    ("tok/s", lambda r: _num(r.get("tokens_per_s"), ".0f") if r["status"] == "ok" else "–"),
+]
+COMPACT_NOTE = ("GC = gradient checkpointing. Peak GB is the most GPU memory the Metal driver held (GiB), with "
+                "the back-of-the-envelope estimate in brackets; for swapped and OOM runs it is the peak when the "
+                "run stopped, and no speed is given.")
+
+
+def _markdown(columns: list, rows: list[dict]) -> str:
+    head = "| " + " | ".join(c for c, _ in columns) + " |"
+    sep = "|" + "|".join("---" for _ in columns) + "|"
+    body = ["| " + " | ".join(f(r) for _, f in columns) + " |" for r in rows]
     return "\n".join([head, sep, *body])
+
+
+def render_compact_table(rows: list[dict]) -> str:
+    return _markdown(COMPACT_COLUMNS, rows)
+
+
+def render_table(rows: list[dict]) -> str:
+    return _markdown(COLUMNS, rows)
 
 
 def render_notes(rows: list[dict]) -> str:
@@ -87,7 +129,8 @@ def render_machine(machine: dict) -> str:
 
 
 def render_summary(rows: list[dict], machine: dict, data_counts: dict | None = None, title: str = "Results") -> str:
-    parts = [f"# {title}", "", render_machine(machine), ""]
+    parts = [f"# {title}", "", render_machine(machine), "", render_compact_table(rows), "", COMPACT_NOTE, "",
+             "## All measurements", ""]
     if data_counts:
         parts.append("**Training data kept after length filtering:** " + ", ".join(
             f"{L} tokens: {c['kept']} of {c['scanned']} ({c['kept_pct']:.0f}%)" for L, c in sorted(data_counts.items(), key=lambda kv: int(kv[0]))
@@ -124,7 +167,8 @@ def update_readme(rows: list[dict], readme: Path = README) -> None:
         return
     head, rest = text.split(README_START, 1)
     _, tail = rest.split(README_END, 1)
-    body = f"{render_table(rows)}\n\nFull details, with the machine and notes: [results/summary.md](results/summary.md)."
+    body = (f"{render_compact_table(rows)}\n\n{COMPACT_NOTE} Every measured column, the machine and the notes: "
+            "[results/summary.md](results/summary.md).")
     readme.write_text(f"{head}{README_START}\n{body}\n{README_END}{tail}")
 
 

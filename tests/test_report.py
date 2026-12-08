@@ -46,4 +46,24 @@ def test_readme_table_is_replaced_between_markers(tmp_path):
     readme.write_text(f"# x\n\n{report.README_START}\nold\n{report.README_END}\n\nafter\n")
     report.update_readme([_row("lora_05b@2048", "ok")], readme)
     text = readme.read_text()
-    assert "old" not in text and "lora_05b@2048" in text and text.endswith("after\n")
+    assert "old" not in text and "| LoRA | 0.5B | 2048 | ok |" in text and text.endswith("after\n")
+
+
+def test_compact_table_reads_as_setup_and_hides_speed_of_failed_runs(tmp_path):
+    rows = [
+        {**_row("lora_15b_gc@2048", "ok", trainable_params=1_089_536, peak_driver_gb=9.31, tokens_per_s=277.4,
+                estimate={"total": 7.6}), "model": "Qwen/Qwen2.5-1.5B-Instruct", "grad_ckpt": True},
+        {**_row("full_ft_15b@2048", "OOM", peak_driver_gb=30.49, tokens_per_s=172.0, estimate={"total": 30.72},
+                reason="out of memory"), "method": "full", "model": "Qwen/Qwen2.5-1.5B-Instruct", "grad_ckpt": True},
+    ]
+    lines = report.render_compact_table(rows).splitlines()
+    assert lines[0] == "| Setup | Model | Tokens | Status | Trainable | Peak GB (estimate) | tok/s |"
+    assert lines[2] == "| LoRA + GC | 1.5B | 2048 | ok | 1.1M | 9.3 (7.6) | 277 |"
+    assert lines[3] == "| Full FT + GC | 1.5B | 2048 | OOM |  | 30.5 (30.7) | – |"
+    report.write_outputs(rows, tmp_path, MACHINE)
+    text = (tmp_path / "summary.md").read_text()
+    assert text.index("| Setup |") < text.index("## All measurements") < text.index("| spec |")
+    readme = tmp_path / "README.md"
+    readme.write_text(f"{report.README_START}\n{report.README_END}\n")
+    report.update_readme(rows, readme)
+    assert "| Setup |" in readme.read_text() and "| spec |" not in readme.read_text()

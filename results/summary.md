@@ -3,6 +3,24 @@
 - **Machine:** Apple M1 Max (MacBookPro18,4), 32 GB RAM, Metal GPU limit 25.0 GB, macOS 27.2
 - **Libraries:** torch 2.15.0, transformers 5.26.0, peft 0.22.0, accelerate 1.16.0, bitsandbytes 0.50.2, datasets 5.2.0, metaflow 2.19.41
 
+| Setup | Model | Tokens | Status | Trainable | Peak GB (estimate) | tok/s |
+|---|---|---|---|---|---|---|
+| Full FT | 0.5B | 2048 | swapped | 494.0M | 23.2 (21.2) | – |
+| Full FT + GC | 0.5B | 2048 | ok | 494.0M | 15.4 (12.9) | 497 |
+| LoRA | 0.5B | 2048 | ok | 540.7K | 14.3 (14.3) | 765 |
+| LoRA | 0.5B | 4096 | swapped | 540.7K | 39.5 (38.2) | – |
+| Full FT + GC | 1.5B | 2048 | OOM | 1.54B | 30.5 (30.7) | – |
+| LoRA | 1.5B | 2048 | ok | 1.1M | 20.4 (20.7) | 310 |
+| LoRA + GC | 1.5B | 2048 | ok | 1.1M | 9.3 (7.6) | 277 |
+| LoRA + GC | 1.5B | 4096 | ok | 1.1M | 16.0 (12.7) | 246 |
+| LoRA + GC | 3B | 2048 | ok | 1.8M | 12.4 (10.8) | 151 |
+| QLoRA + GC | 3B | 2048 | ok | 1.8M | 10.5 (7.8) | 145 |
+| QLoRA + GC | 7B | 2048 | ok | 2.5M | 17.0 (13.2) | 70 |
+
+GC = gradient checkpointing. Peak GB is the most GPU memory the Metal driver held (GiB), with the back-of-the-envelope estimate in brackets; for swapped and OOM runs it is the peak when the run stopped, and no speed is given.
+
+## All measurements
+
 **Training data kept after length filtering:** 2048 tokens: 8162 of 18949 (43%), 4096 tokens: 17656 of 18949 (93%)
 
 | spec | method | model | seq | grad ckpt | status | trainable | est. GB | est. logits GB | peak MPS driver GB | peak MPS alloc GB | peak RSS GB | step s | tok/s | loss first -> last |
