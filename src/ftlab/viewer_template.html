@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Summary quality viewer</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --surface-1: #ffffff; --page: #f9f9f9;
+  --text-primary: #191919; --text-secondary: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10);
+  /* base model sizes are ordered: one blue ramp, light to dark (validated --ordinal); the
+     fine-tuned and API models take categorical slots 2 and 3 (all pairs validated with the ramp) */
+  --m1: #84b9f3; --m2: #257de0; --m3: #0f4a96; --ft: #f47230; --api: #00b894;
+  /* BERTScore per-token similarity: diverging around 0 (= random text) */
+  --div-pos: #257de0; --div-neg: #ec4647; --div-mid: #efefef;
+  --match: #b6d5f8; --sel: rgba(37,125,224,0.08);
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --surface-1: #191919; --page: #0b0b0b;
+    --text-primary: #efefef; --text-secondary: #9c9c9c;
+    --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+    --m1: #1757ac; --m2: #338ced; --m3: #9dc8f7; --ft: #e76624; --api: #00a888;
+    --div-pos: #338ced; --div-neg: #eb6263; --div-mid: #383838;
+    --match: #0f4a96; --sel: rgba(51,140,237,0.14);
+  }
+}
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --surface-1: #191919; --page: #0b0b0b;
+  --text-primary: #efefef; --text-secondary: #9c9c9c;
+  --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+  --m1: #1757ac; --m2: #338ced; --m3: #9dc8f7; --ft: #e76624; --api: #00a888;
+  --div-pos: #338ced; --div-neg: #eb6263; --div-mid: #383838;
+  --match: #0f4a96; --sel: rgba(51,140,237,0.14);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--text-primary);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+.wrap { max-width: 1440px; margin: 0 auto; padding: 24px; }
+header .wrap { padding-bottom: 0; }
+h1 { font-size: 22px; font-weight: 600; margin: 0 0 4px; }
+h2 { font-size: 17px; font-weight: 600; margin: 32px 0 4px; }
+h3 { font-size: 14px; font-weight: 600; margin: 0; }
+p { margin: 0; }
+.sub, .hint { color: var(--text-secondary); }
+.hint { font-size: 12px; margin-top: 2px; }
+.top { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
+.meta { margin-top: 12px; display: grid; gap: 4px; color: var(--text-secondary); max-width: 1100px; }
+.meta b { color: var(--text-primary); font-weight: 600; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 16px 20px; }
+.filters { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; margin: 12px 0 16px; }
+.filters label { color: var(--text-secondary); display: inline-flex; gap: 8px; align-items: center; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface-1); }
+.seg button { font: inherit; color: var(--text-primary); background: transparent; border: 0; padding: 5px 12px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--border); }
+.seg button:hover { background: var(--sel); }
+.seg button[aria-pressed="true"] { background: var(--text-primary); color: var(--surface-1); }
+button.plain, select, input[type=search] { font: inherit; color: var(--text-primary); background: var(--surface-1);
+  border: 1px solid var(--border); border-radius: 8px; padding: 5px 10px; }
+input[type=search] { width: 220px; }
+.legend { display: flex; gap: 16px; flex-wrap: wrap; color: var(--text-secondary); font-size: 12px; margin-bottom: 12px; }
+.legend span { display: inline-flex; gap: 6px; align-items: center; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; flex: none; }
+.panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 760px) { .panels { grid-template-columns: 1fr; } }
+.panel h3 { margin-bottom: 0; }
+.wide { margin-top: 16px; }
+svg { display: block; overflow: visible; }
+svg text { fill: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
+svg text.row { fill: var(--text-primary); font-size: 12px; }
+svg text.val { fill: var(--text-primary); font-size: 12px; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 6px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--text-secondary); font-weight: 500; font-size: 12px; }
+.tablewrap { overflow-x: auto; }
+#tt { position: fixed; z-index: 20; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 8px; padding: 8px 10px; max-width: 380px; font-size: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.12); }
+#tt strong { display: block; font-size: 14px; }
+#tt .sub { margin-top: 2px; }
+.browser { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 960px) { .browser { grid-template-columns: 1fr; } #listwrap { position: static; max-height: 360px; } }
+#listwrap { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto; padding: 0; }
+#list { list-style: none; margin: 0; padding: 0; }
+#list button { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 9px 14px; border-bottom: 1px solid var(--grid); cursor: pointer; }
+#list button:hover { background: var(--sel); }
+#list button[aria-current="true"] { background: var(--sel); box-shadow: inset 3px 0 0 var(--text-primary); }
+#list button:focus-visible { outline: 2px solid var(--text-primary); outline-offset: -2px; }
+.li-top { display: flex; justify-content: space-between; color: var(--text-secondary); font-size: 12px; }
+.li-title { margin: 2px 0 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.li-scores { display: flex; gap: 12px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.li-scores span { display: inline-flex; gap: 4px; align-items: center; }
+.tag { font-size: 11px; border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; color: var(--text-secondary); }
+#count { color: var(--text-secondary); font-size: 12px; padding: 8px 14px; border-bottom: 1px solid var(--grid); }
+.detail-head { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.detail-head h3 { font-size: 16px; }
+.controls { display: flex; gap: 16px; flex-wrap: wrap; margin: 14px 0; align-items: center; }
+.controls .lbl { color: var(--text-secondary); margin-right: 6px; }
+#billscores tr { cursor: pointer; }
+#billscores tr.on td { font-weight: 600; background: var(--sel); }
+#billscores td:first-child span { display: inline-flex; gap: 6px; align-items: center; }
+.key { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; color: var(--text-secondary); font-size: 12px; margin: 14px 0 10px; }
+.grad { width: 220px; height: 10px; border-radius: 3px;
+  background: linear-gradient(to right, color-mix(in oklab, var(--div-neg) 55%, var(--div-mid)), var(--div-mid) 33%,
+    color-mix(in oklab, var(--div-pos) 55%, var(--div-mid))); }
+.matchsw { background: var(--match); }
+.texts { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 760px) { .texts { grid-template-columns: 1fr; } }
+.col h4 { font-size: 13px; font-weight: 600; margin: 0 0 2px; }
+.col .sub { font-size: 12px; margin-bottom: 8px; }
+.text { white-space: pre-wrap; line-height: 1.75; font-size: 14px; overflow-wrap: anywhere; }
+.tk { border-radius: 3px; padding: 1px 0; }
+.tk.on { outline: 2px solid var(--text-secondary); }
+.tk.partner { outline: 2px solid var(--text-primary); }
+.tk.m { background: var(--match); }
+.trunc { color: var(--text-secondary); opacity: 0.55; }
+.trunc-mark { display: inline-block; font-size: 11px; color: var(--text-secondary); border: 1px solid var(--border);
+  border-radius: 4px; padding: 0 6px; margin: 0 4px; }
+details.bill { margin-top: 18px; border-top: 1px solid var(--grid); padding-top: 12px; }
+details.bill summary { cursor: pointer; color: var(--text-secondary); }
+details.bill .text { font-size: 13px; margin-top: 10px; max-height: 480px; overflow: auto; }
+footer { color: var(--text-secondary); font-size: 12px; }
+</style>
+</head>
+<body class="viz-root">
+<header><div class="wrap">
+  <div class="top">
+    <div>
+      <h1 id="title"></h1>
+      <p class="sub" id="subtitle"></p>
+    </div>
+    <button class="plain" id="theme" type="button">Theme: auto</button>
+  </div>
+  <div class="meta" id="meta"></div>
+</div></header>
+
+<main class="wrap">
+  <section id="overview" aria-labelledby="h-overview">
+    <h2 id="h-overview">Model comparison</h2>
+    <p class="hint">Means over the bills in the chosen split. BERTScore is rescaled with bert-score's baseline: 0 means as similar as two random sentences, so a summary can score below 0.</p>
+    <div class="filters">
+      <label>Split <span class="seg" id="split"></span></label>
+    </div>
+    <div class="legend" id="legend"></div>
+    <div class="panels" id="panels"></div>
+    <div class="card wide" id="dotcard">
+      <h3>Per-bill BERTScore F1</h3>
+      <p class="hint">One dot per bill. Hover for the bill, click to open it below.</p>
+      <div id="dots"></div>
+    </div>
+    <div class="card wide">
+      <h3>Table</h3>
+      <p class="hint" id="tablehint"></p>
+      <div class="tablewrap"><table id="aggtable"></table></div>
+    </div>
+  </section>
+
+  <section id="browser-sec" aria-labelledby="h-browser">
+    <h2 id="h-browser">Bills</h2>
+    <p class="hint">Pick a bill and a model to compare the generated summary with the reference, with what each metric matched highlighted.</p>
+    <div class="filters">
+      <label>Split <span class="seg" id="lsplit"></span></label>
+      <label>Search <input type="search" id="q" placeholder="title or #number"></label>
+      <label>Sort <select id="sort">
+        <option value="order">Eval set order</option>
+        <option value="f1asc">BERTScore F1 of the selected model, low to high</option>
+        <option value="f1desc">BERTScore F1 of the selected model, high to low</option>
+        <option value="rasc">ROUGE-L of the selected model, low to high</option>
+      </select></label>
+    </div>
+    <div class="browser">
+      <div class="card" id="listwrap"><div id="count"></div><ol id="list"></ol></div>
+      <article class="card" id="detail"></article>
+    </div>
+  </section>
+  <footer><p style="margin-top:32px">Generated by ftlab-viewer from scores.jsonl and eval_set.jsonl. Token alignments are recomputed with bert-score's own tokenizer, model and greedy matching, and rouge-score's tokenizer and LCS.</p></footer>
+</main>
+<div id="tt" role="tooltip" hidden></div>
+
+<script type="application/json" id="data">/*__DATA__*/</script>
+<script>
+(() => {
+"use strict";
+const D = JSON.parse(document.getElementById("data").textContent);
+const $ = (s, root = document) => root.querySelector(s);
+const NS = "http://www.w3.org/2000/svg";
+
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null) continue;
+    if (k === "text") e.textContent = v;
+    else if (k === "class") e.className = v;
+    else if (k === "style") e.style.cssText = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v);
+  }
+  for (const c of kids) if (c != null) e.append(c);
+  return e;
+}
+function sv(tag, attrs = {}, text) {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) if (v != null) e.setAttribute(k, v);
+  if (text != null) e.textContent = text;
+  return e;
+}
+const signed = (x, d = 3) => (x < 0 ? "−" : "+") + Math.abs(x).toFixed(d);
+const plain = (x, d = 3) => x.toFixed(d);
+const pct = (x) => Math.round(x) + "%";
+
+const MODELS = D.models;
+const MCOLOR = (i) => `var(--${MODELS[i].color || "m" + (Math.min(i, 2) + 1)})`;
+// width of the row labels in the charts: the longest model name at the 12px row font, plus a gap
+const LABEL_W = (() => {
+  const c = document.createElement("canvas").getContext("2d");
+  c.font = `12px ${getComputedStyle(document.body).fontFamily}`;
+  return Math.max(96, Math.ceil(Math.max(...MODELS.map((m) => c.measureText(m.name).width))) + 12);
+})();
+const HAS_FT = MODELS.some((m) => m.kind === "finetuned"), HAS_API = MODELS.some((m) => m.kind === "api");
+const SPLITS = [["all", "All bills"], ["test", "test (US)"], ["ca_test", "ca_test (California)"]];
+const METRICS = [
+  { k: "bertscore_F1", g: "F1", name: "BERTScore F1", signed: true },
+  { k: "bertscore_P", g: "P", name: "BERTScore precision", signed: true },
+  { k: "bertscore_R", g: "R", name: "BERTScore recall", signed: true },
+  { k: "rougeL", g: "rougeL", name: "ROUGE-L F-measure", signed: false },
+];
+const state = { split: "all", lsplit: "all", q: "", sort: "order", bill: 0, model: (MODELS.find((m) => m.kind === "finetuned") || MODELS[MODELS.length - 1]).id, mode: "bert" };
+
+// ------------------------------------------------------------- tooltip
+const tt = $("#tt");
+function showTT(ev, value, ...lines) {
+  tt.replaceChildren(el("strong", { text: value }), ...lines.map((t) => el("div", { class: "sub", text: t })));
+  tt.hidden = false;
+  const w = tt.offsetWidth, h = tt.offsetHeight;
+  let x = ev.clientX + 14, y = ev.clientY + 14;
+  if (x + w > innerWidth - 8) x = ev.clientX - w - 14;
+  if (y + h > innerHeight - 8) y = ev.clientY - h - 14;
+  tt.style.left = x + "px"; tt.style.top = y + "px";
+}
+const hideTT = () => { tt.hidden = true; };
+
+// ------------------------------------------------------------- header
+$("#title").textContent = D.title || "Summary quality";
+document.title = D.title || document.title;
+const nTest = D.bills.filter((b) => b.split === "test").length;
+$("#subtitle").textContent = `${MODELS.map((m) => m.name).join(", ")} on ${D.bills.length} bills (${nTest} test, ${D.bills.length - nTest} ca_test)${HAS_FT ? "" : ", zero-shot"}`;
+const meta = $("#meta");
+const gk = D.gen_kwargs;
+meta.append(
+  el("div", {}, el("b", { text: "Instruction: " }), D.instruction || "(not recorded)"),
+  el("div", {}, el("b", { text: HAS_API ? "Generation (Qwen): " : "Generation: " }), `greedy, repetition penalty ${gk.repetition_penalty}, at most ${(MODELS.find((m) => m.kind !== "api") || {}).max_tokens} new tokens.`),
+  ...MODELS.filter((m) => m.note).map((m) => el("div", {}, el("b", { text: `${m.name}: ` }), m.note)),
+  el("div", {}, el("b", { text: "BERTScore: " }),
+    `${D.bertscore_model}, layer ${D.bertscore_layer}; rescaled = (raw − b) / (1 − b) with b = ${D.baseline[2].toFixed(3)} (F1). Texts are cut at 512 tokens. `),
+  el("div", {}, el("b", { text: "ROUGE-L: " }), "F-measure of the longest common subsequence of lowercased, stemmed words."),
+);
+const themeBtn = $("#theme");
+const THEMES = ["auto", "light", "dark"];
+themeBtn.addEventListener("click", () => {
+  const cur = document.documentElement.dataset.theme || "auto";
+  const next = THEMES[(THEMES.indexOf(cur) + 1) % THEMES.length];
+  if (next === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = next;
+  themeBtn.textContent = "Theme: " + next;
+});
+
+// ------------------------------------------------------------- controls
+function seg(host, options, get, set) {
+  host.replaceChildren(...options.map(([v, label]) => el("button", {
+    type: "button", text: label, "aria-pressed": String(get() === v),
+    onclick: () => { set(v); for (const b of host.children) b.setAttribute("aria-pressed", String(b.dataset.v === v)); },
+    "data-v": v,
+  })));
+}
+seg($("#split"), SPLITS, () => state.split, (v) => { state.split = v; renderOverview(); });
+seg($("#lsplit"), SPLITS, () => state.lsplit, (v) => { state.lsplit = v; renderList(); });
+$("#q").addEventListener("input", (e) => { state.q = e.target.value.trim().toLowerCase(); renderList(); });
+$("#sort").addEventListener("change", (e) => { state.sort = e.target.value; renderList(); });
+$("#legend").append(...MODELS.map((m, i) => el("span", {}, el("i", { class: "sw", style: `background:${MCOLOR(i)}` }), m.name)));
+
+// ------------------------------------------------------------- scales
+function niceStep(span) {
+  const raw = span / 4, p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p;
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p;
+}
+function niceDomain(lo, hi) {
+  if (hi - lo < 1e-9) hi = lo + 0.1;
+  const step = niceStep(hi - lo);
+  return { lo: Math.floor(lo / step + 1e-9) * step, hi: Math.ceil(hi / step - 1e-9) * step, step };
+}
+function ticks(dom) {
+  const out = [];
+  for (let v = dom.lo; v <= dom.hi + dom.step / 2; v += dom.step) out.push(Math.abs(v) < 1e-12 ? 0 : v);
+  return out;
+}
+const tickLabel = (v, dom) => { const d = dom.step < 0.1 ? 2 : 1; return v === 0 ? "0" : (v < 0 ? "−" : "") + Math.abs(v).toFixed(d); };
+
+// bar from the baseline xb to xe, 4px rounded at the data end only
+function barPath(xb, xe, y, h) {
+  const w = Math.abs(xe - xb), r = Math.min(4, w, h / 2), d = xe >= xb ? 1 : -1;
+  if (w < 0.5) return "";
+  return `M${xb},${y} H${xe - d * r} Q${xe},${y} ${xe},${y + r} V${y + h - r} Q${xe},${y + h} ${xe - d * r},${y + h} H${xb} Z`;
+}
+
+// ------------------------------------------------------------- overview
+function aggOf(m, split) { return (D.agg[m] || {})[split]; }
+
+function barChart(host, met, dom, width) {
+  const labelW = LABEL_W, padL = 46, padR = 50, rowH = 34, barH = 20, top = 6;
+  const h = top + MODELS.length * rowH + 22;
+  const x = (v) => labelW + padL + (v - dom.lo) / (dom.hi - dom.lo) * (width - labelW - padL - padR);
+  const s = sv("svg", { width, height: h, role: "img", "aria-label": `${met.name} by model` });
+  const every = x(dom.lo + dom.step) - x(dom.lo) < 40 ? 2 : 1;  // keep tick labels apart
+  ticks(dom).forEach((t, k) => {
+    s.append(sv("line", { x1: x(t), x2: x(t), y1: top - 2, y2: top + MODELS.length * rowH, stroke: t === 0 ? "var(--axis)" : "var(--grid)", "stroke-width": 1 }));
+    if (k % every === 0 || t === 0) s.append(sv("text", { x: x(t), y: h - 4, "text-anchor": "middle" }, tickLabel(t, dom)));
+  });
+  MODELS.forEach((m, i) => {
+    const a = aggOf(m.id, state.split); if (!a) return;
+    const v = a[met.k], y = top + i * rowH + (rowH - barH) / 2;
+    s.append(sv("text", { class: "row", x: 0, y: y + barH / 2 + 4 }, m.name));
+    s.append(sv("path", { d: barPath(x(Math.max(dom.lo, 0)), x(v), y, barH), fill: MCOLOR(i) }));
+    const right = v >= 0;
+    s.append(sv("text", { class: "val", x: x(v) + (right ? 6 : -6), y: y + barH / 2 + 4, "text-anchor": right ? "start" : "end" },
+      met.signed ? signed(v) : plain(v)));
+    const hit = sv("rect", { x: 0, y: top + i * rowH, width, height: rowH, fill: "transparent" });
+    hit.addEventListener("pointermove", (ev) => showTT(ev, met.signed ? signed(v) : plain(v), `${m.name} · ${met.name}`, `${a.n} bills, ${SPLITS.find((sp) => sp[0] === state.split)[1]}`));
+    hit.addEventListener("pointerleave", hideTT);
+    s.append(hit);
+  });
+  host.append(s);
+}
+
+function renderBars() {
+  const host = $("#panels");
+  host.replaceChildren();
+  const vals = (k) => MODELS.map((m) => aggOf(m.id, state.split)?.[k]).filter((v) => v != null);
+  const bert = METRICS.filter((m) => m.signed).flatMap((m) => vals(m.k));
+  const bertDom = niceDomain(Math.min(0, ...bert), Math.max(0, ...bert));
+  const boxes = METRICS.map((met) => {
+    const box = el("div", { style: "margin-top:10px" });
+    host.append(el("div", { class: "card panel" }, el("h3", { text: met.name }),
+      el("p", { class: "hint", text: met.signed ? "Rescaled: 0 = as similar as random text" : "Stemmed words in common, in order" }), box));
+    return box;
+  });
+  // measure only once every card is in the grid: a lone card spans the whole row
+  METRICS.forEach((met, k) => {
+    const dom = met.signed ? bertDom : niceDomain(0, Math.max(...vals(met.k)));
+    barChart(boxes[k], met, dom, Math.max(240, boxes[k].clientWidth));
+  });
+}
+
+function jitter(i) { const s = Math.sin(i * 12.9898 + 78.233) * 43758.5453; return s - Math.floor(s) - 0.5; }
+
+function renderDots() {
+  const host = $("#dots");
+  host.replaceChildren();
+  const width = Math.max(320, host.clientWidth), labelW = LABEL_W, padR = 16, rowH = 52, top = 22;
+  const idxs = D.bills.map((b, i) => i).filter((i) => state.split === "all" || D.bills[i].split === state.split);
+  const all = MODELS.flatMap((m) => idxs.map((i) => D.gens[m.id][i].F1));
+  const dom = niceDomain(Math.min(0, ...all), Math.max(...all));
+  const x = (v) => labelW + (v - dom.lo) / (dom.hi - dom.lo) * (width - labelW - padR);
+  const h = top + MODELS.length * rowH + 22;
+  const s = sv("svg", { width, height: h, role: "img", "aria-label": "Per-bill BERTScore F1 by model" });
+  for (const t of ticks(dom)) {
+    s.append(sv("line", { x1: x(t), x2: x(t), y1: top - 4, y2: top + MODELS.length * rowH, stroke: t === 0 ? "var(--axis)" : "var(--grid)", "stroke-width": 1 }));
+    s.append(sv("text", { x: x(t), y: h - 4, "text-anchor": "middle" }, tickLabel(t, dom)));
+  }
+  s.append(sv("text", { x: x(0) + 4, y: 12 }, "0 = as similar as random text"));
+  const pts = [];
+  MODELS.forEach((m, mi) => {
+    const cy = top + mi * rowH + rowH / 2;
+    s.append(sv("text", { class: "row", x: 0, y: cy + 4 }, m.name));
+    for (const i of idxs) {
+      const g = D.gens[m.id][i], px = x(g.F1), py = cy + jitter(i) * 26;
+      const c = sv("circle", { cx: px, cy: py, r: 4, fill: MCOLOR(mi), stroke: "var(--surface-1)", "stroke-width": 2 });
+      s.append(c);
+      pts.push({ px, py, i, m, mi, c });
+    }
+  });
+  let cur = null;
+  const pick = (ev) => {
+    const r = s.getBoundingClientRect(), mx = ev.clientX - r.left, my = ev.clientY - r.top;
+    let best = null, bd = 24 * 24;
+    for (const p of pts) { const d = (p.px - mx) ** 2 + (p.py - my) ** 2; if (d < bd) { bd = d; best = p; } }
+    return best;
+  };
+  s.addEventListener("pointermove", (ev) => {
+    const p = pick(ev);
+    if (cur && cur !== p) cur.c.setAttribute("r", 4);
+    cur = p;
+    if (!p) { hideTT(); s.style.cursor = ""; return; }
+    p.c.setAttribute("r", 6); s.style.cursor = "pointer";
+    const b = D.bills[p.i], g = D.gens[p.m.id][p.i];
+    showTT(ev, signed(g.F1), `${p.m.name} · ${b.split} #${b.idx} · ROUGE-L ${plain(g.rougeL)}`, b.title.slice(0, 140));
+  });
+  s.addEventListener("pointerleave", () => { if (cur) cur.c.setAttribute("r", 4); cur = null; hideTT(); });
+  s.addEventListener("click", (ev) => { const p = pick(ev); if (p) openBill(p.i, p.m.id, true); });
+  host.append(s);
+}
+
+function renderTable() {
+  const t = $("#aggtable");
+  const label = SPLITS.find((sp) => sp[0] === state.split)[1];
+  $("#tablehint").textContent = `Every value in the charts, for ${label}.`;
+  const head = el("tr", {}, ...["Model", "Bills", "BERTScore F1", "Precision", "Recall", "ROUGE-L", "Median words (reference)", "Hit token limit"].map((h) => el("th", { text: h })));
+  const rows = MODELS.map((m, i) => {
+    const a = aggOf(m.id, state.split);
+    return el("tr", {},
+      el("td", {}, el("span", { style: "display:inline-flex;gap:6px;align-items:center" }, el("i", { class: "sw", style: `background:${MCOLOR(i)}` }), m.name)),
+      el("td", { text: a.n }), el("td", { text: signed(a.bertscore_F1) }), el("td", { text: signed(a.bertscore_P) }),
+      el("td", { text: signed(a.bertscore_R) }), el("td", { text: plain(a.rougeL) }),
+      el("td", { text: `${Math.round(a.gen_words)} (${Math.round(a.ref_words)})` }), el("td", { text: pct(a.hit_max_pct) }));
+  });
+  t.replaceChildren(el("thead", {}, head), el("tbody", {}, ...rows));
+}
+
+function renderOverview() { renderBars(); renderDots(); renderTable(); }
+
+// ------------------------------------------------------------- bill list
+function visibleBills() {
+  let idx = D.bills.map((b, i) => i).filter((i) => {
+    const b = D.bills[i];
+    if (state.lsplit !== "all" && b.split !== state.lsplit) return false;
+    if (!state.q) return true;
+    return b.title.toLowerCase().includes(state.q) || `#${b.idx}`.includes(state.q.replace(/^#?/, "#"));
+  });
+  const g = (i) => D.gens[state.model][i];
+  if (state.sort === "f1asc") idx.sort((a, b) => g(a).F1 - g(b).F1);
+  if (state.sort === "f1desc") idx.sort((a, b) => g(b).F1 - g(a).F1);
+  if (state.sort === "rasc") idx.sort((a, b) => g(a).rougeL - g(b).rougeL);
+  return idx;
+}
+
+function renderList() {
+  const list = $("#list"), idx = visibleBills();
+  $("#count").textContent = `${idx.length} of ${D.bills.length} bills`;
+  list.replaceChildren(...idx.map((i) => {
+    const b = D.bills[i];
+    const btn = el("button", { type: "button", "aria-current": String(i === state.bill), onclick: () => openBill(i, state.model, false) },
+      el("div", { class: "li-top" }, el("span", {}, el("span", { class: "tag", text: b.split }), ` #${b.idx}`), el("span", { text: `${b.ref.split(/\s+/).length} words` })),
+      el("div", { class: "li-title", text: b.title }),
+      el("div", { class: "li-scores", title: "BERTScore F1 per model" }, ...MODELS.map((m, mi) =>
+        el("span", {}, el("i", { class: "sw", style: `background:${MCOLOR(mi)}` }), signed(D.gens[m.id][i].F1, 2)))));
+    btn.dataset.i = i;
+    return el("li", {}, btn);
+  }));
+}
+
+function openBill(i, model, scroll) {
+  state.bill = i; state.model = model;
+  for (const b of $("#list").querySelectorAll("button")) b.setAttribute("aria-current", String(+b.dataset.i === i));
+  if (state.sort !== "order") renderList();
+  renderDetail();
+  if (scroll) $("#browser-sec").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+// ------------------------------------------------------------- token painting
+function bertBg(s) {
+  if (s >= 0) return `color-mix(in oklab, var(--div-pos) ${Math.round(Math.min(s, 1) * 55)}%, var(--div-mid))`;
+  return `color-mix(in oklab, var(--div-neg) ${Math.round(Math.min(-s / 0.5, 1) * 55)}%, var(--div-mid))`;
+}
+function spanText(text, flat, j) { return j >= 0 && 2 * j + 1 < flat.length ? text.slice(flat[2 * j], flat[2 * j + 1]) : null; }
+
+function paint(box, text, flat, style, trunc) {
+  const frag = document.createDocumentFragment();
+  let cur = 0;
+  if (flat) {
+    for (let i = 0; 2 * i + 1 < flat.length; i++) {
+      const s = flat[2 * i], e = flat[2 * i + 1];
+      if (s < cur || e <= s) continue;  // a byte-level piece of the previous character
+      if (s > cur) frag.append(text.slice(cur, s));
+      const sp = document.createElement("span");
+      sp.className = "tk"; sp.dataset.i = i; sp.textContent = text.slice(s, e);
+      const st = style(i);
+      if (st.bg) sp.style.background = st.bg;
+      if (st.cls) sp.classList.add(st.cls);
+      frag.append(sp); cur = e;
+    }
+  }
+  if (trunc != null && trunc < text.length) {
+    if (trunc > cur) frag.append(text.slice(cur, trunc));
+    frag.append(el("span", { class: "trunc-mark", text: "not scored: past BERTScore's 512-token limit" }), el("span", { class: "trunc", text: text.slice(Math.max(cur, trunc)) }));
+  } else frag.append(text.slice(cur));
+  box.replaceChildren(frag);
+}
+
+function wireTokens(box, other, info) {
+  let on = [];
+  const clear = () => { for (const e of on) e.classList.remove("on", "partner"); on = []; hideTT(); };
+  box.onpointerover = (ev) => {
+    const t = ev.target.closest(".tk"); if (!t) return;
+    clear();
+    const i = +t.dataset.i, r = info(i);
+    t.classList.add("on"); on.push(t);
+    const p = r.j != null && r.j >= 0 ? other.querySelector(`.tk[data-i="${r.j}"]`) : null;
+    if (p) { p.classList.add("partner"); on.push(p); }
+    showTT(ev, r.value, ...r.lines);
+  };
+  box.onpointermove = (ev) => { if (!tt.hidden && ev.target.closest(".tk")) { tt.style.left = Math.min(ev.clientX + 14, innerWidth - tt.offsetWidth - 8) + "px"; tt.style.top = Math.min(ev.clientY + 14, innerHeight - tt.offsetHeight - 8) + "px"; } };
+  box.onpointerout = (ev) => { if (ev.target.closest(".tk")) clear(); };
+  box.onclick = (ev) => {
+    const t = ev.target.closest(".tk"); if (!t) return;
+    const r = info(+t.dataset.i);
+    const p = r.j != null && r.j >= 0 ? other.querySelector(`.tk[data-i="${r.j}"]`) : null;
+    if (p) p.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  };
+}
+
+function renderTexts(refBox, genBox, b, g, mName) {
+  if (state.mode === "bert") {
+    paint(refBox, b.ref, b.rt, (i) => ({ bg: bertBg(g.rs[i] / 1000) }), b.rtrunc);
+    paint(genBox, g.gen, g.gt, (i) => ({ bg: bertBg(g.gs[i] / 1000) }), g.gtrunc);
+    const desc = (j, text, flat) => (j < 0 ? "a sentence-boundary token" : `“${(spanText(text, flat, j) || "").trim()}”`);
+    wireTokens(refBox, genBox, (i) => ({ value: signed(g.rs[i] / 1000, 2), j: g.rm[i], lines: [`best match in the ${mName} summary: ${desc(g.rm[i], g.gen, g.gt)}`, "counts toward recall"] }));
+    wireTokens(genBox, refBox, (i) => ({ value: signed(g.gs[i] / 1000, 2), j: g.gm[i], lines: [`best match in the reference: ${desc(g.gm[i], b.ref, b.rt)}`, "counts toward precision"] }));
+  } else if (state.mode === "rouge" && b.rw && g.gw && g.lcs) {
+    const r2c = new Map(), c2r = new Map();
+    for (let k = 0; 2 * k + 1 < g.lcs.length; k++) { r2c.set(g.lcs[2 * k], [g.lcs[2 * k + 1], k]); c2r.set(g.lcs[2 * k + 1], [g.lcs[2 * k], k]); }
+    const n = g.lcs.length / 2;
+    paint(refBox, b.ref, b.rw, (i) => ({ cls: r2c.has(i) ? "m" : null }), null);
+    paint(genBox, g.gen, g.gw, (i) => ({ cls: c2r.has(i) ? "m" : null }), null);
+    const info = (map, otherText, otherFlat, where) => (i) => {
+      const hit = map.get(i);
+      if (!hit) return { value: "Not in the common subsequence", j: null, lines: [] };
+      return { value: `Word ${hit[1] + 1} of ${n} in the common subsequence`, j: hit[0], lines: [`matches “${spanText(otherText, otherFlat, hit[0])}” in the ${where}`] };
+    };
+    wireTokens(refBox, genBox, info(r2c, g.gen, g.gw, `${mName} summary`));
+    wireTokens(genBox, refBox, info(c2r, b.ref, b.rw, "reference"));
+  } else {
+    paint(refBox, b.ref, null, null, null); paint(genBox, g.gen, null, null, null);
+    refBox.onpointerover = genBox.onpointerover = refBox.onclick = genBox.onclick = null;
+  }
+}
+
+function keyFor(b, g) {
+  if (state.mode === "bert") return el("div", { class: "key" },
+    el("span", { text: "Token similarity to its best match in the other text:" }),
+    el("span", { text: "−0.5" }), el("i", { class: "grad" }), el("span", { text: "+1.0" }),
+    el("span", { text: "(grey = 0, as similar as random text). Hover a token to see its match; click to scroll to it." }));
+  if (state.mode === "rouge") {
+    const n = g.lcs ? g.lcs.length / 2 : 0, nr = b.rw ? b.rw.length / 2 : 0, ng = g.gw ? g.gw.length / 2 : 0;
+    return el("div", { class: "key" }, el("i", { class: "sw matchsw" }),
+      el("span", { text: `Longest common subsequence: ${n} words. Precision ${n}/${ng} = ${ng ? plain(n / ng) : "0"}, recall ${n}/${nr} = ${nr ? plain(n / nr) : "0"}, F ${plain(g.rougeL)}. Words are compared lowercased and stemmed.` }));
+  }
+  return el("div", { class: "key" }, el("span", { text: "No highlighting." }));
+}
+
+function renderDetail() {
+  const box = $("#detail"), b = D.bills[state.bill], g = D.gens[state.model][state.bill];
+  const mi = MODELS.findIndex((m) => m.id === state.model), mName = MODELS[mi].name;
+  const modelSeg = el("span", { class: "seg" }), modeSeg = el("span", { class: "seg" });
+  seg(modelSeg, MODELS.map((m) => [m.id, m.name]), () => state.model, (v) => { state.model = v; if (state.sort !== "order") renderList(); renderDetail(); });
+  seg(modeSeg, [["bert", "BERTScore"], ["rouge", "ROUGE-L"], ["off", "Off"]], () => state.mode, (v) => { state.mode = v; renderDetail(); });
+
+  const head = el("tr", {}, ...["Model", "BERTScore F1", "Precision", "Recall", "ROUGE-L", "Words (reference)", "Hit token limit"].map((h) => el("th", { text: h })));
+  const rows = MODELS.map((m, i) => {
+    const x = D.gens[m.id][state.bill];
+    const tr = el("tr", { class: m.id === state.model ? "on" : "", onclick: () => { state.model = m.id; renderDetail(); } },
+      el("td", {}, el("span", {}, el("i", { class: "sw", style: `background:${MCOLOR(i)}` }), m.name)),
+      el("td", { text: signed(x.F1) }), el("td", { text: signed(x.P) }), el("td", { text: signed(x.R) }), el("td", { text: plain(x.rougeL) }),
+      el("td", { text: `${x.words} (${x.ref_words})` }), el("td", { text: x.hit_max ? "yes" : "no" }));
+    return tr;
+  });
+
+  const refBox = el("div", { class: "text" }), genBox = el("div", { class: "text" });
+  const bw = b.text.split(/\s+/).length;
+  box.replaceChildren(
+    el("div", { class: "detail-head" },
+      el("div", {}, el("h3", { text: b.title }), el("p", { class: "sub", text: `${b.split} #${b.idx} · bill text ${bw.toLocaleString()} words` }))),
+    el("div", { class: "controls" },
+      el("span", {}, el("span", { class: "lbl", text: "Model" }), modelSeg),
+      el("span", {}, el("span", { class: "lbl", text: "Highlight" }), modeSeg)),
+    el("div", { class: "tablewrap" }, el("table", { id: "billscores" }, el("thead", {}, head), el("tbody", {}, ...rows))),
+    keyFor(b, g),
+    el("div", { class: "texts" },
+      el("div", { class: "col" }, el("h4", { text: "Reference summary (ground truth)" }), el("p", { class: "sub", text: `${g.ref_words} words` }), refBox),
+      el("div", { class: "col" }, el("h4", { text: `Generated by ${mName}` }),
+        el("p", { class: "sub", text: `${g.words} words, ${g.new_tokens} tokens${g.hit_max ? ` · stopped at the ${g.max_tokens}-token limit` : ""}` }), genBox)),
+    el("details", { class: "bill" }, el("summary", { text: "Bill text (the model's input)" }), el("div", { class: "text", text: b.text })),
+  );
+  renderTexts(refBox, genBox, b, g, mName);
+}
+
+// ------------------------------------------------------------- start
+renderOverview();
+renderList();
+renderDetail();
+let rt = null;
+addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(renderOverview, 150); });
+})();
+</script>
+</body>
+</html>

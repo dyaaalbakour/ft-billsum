@@ -1,0 +1,52 @@
+[project]
+name = "ft-billsum"
+version = "0.1.0"
+description = "Measure the memory and speed cost of LLM fine-tuning techniques on an Apple Silicon laptop"
+requires-python = ">=3.13,<3.14"
+# Training uses Hugging Face implementations only (transformers Trainer, PEFT,
+# bitsandbytes); torch is the backend underneath. torch, transformers, peft, accelerate
+# and bitsandbytes are pinned exactly: the memory measurement (torch.mps counters, Trainer
+# callbacks) depends on their APIs, and bitsandbytes' MPS support is new.
+dependencies = [
+    "torch==2.15.0",
+    "transformers==5.26.0",
+    "peft==0.22.0",
+    "accelerate==1.16.0",
+    "bitsandbytes==0.50.2",
+    "datasets>=5.2.0",
+    "metaflow>=2.19.41",
+    "psutil>=7.2.2",
+    "evaluate>=0.4.6",
+    "rouge_score>=0.1.2",
+    "bert-score>=0.3.13",
+    "pandas>=3.1.2",
+    "pyyaml>=6.0.4",
+    "python-dotenv>=1.2.4",
+    "requests>=2.34.2",
+]
+
+[project.scripts]
+ftlab-report = "ftlab.report:main"
+ftlab-specs = "ftlab.config:main"
+ftlab-download = "ftlab.download:main"
+ftlab-viewer = "ftlab.viewer:main"
+
+[dependency-groups]
+dev = ["pytest>=9.2.0"]
+
+[build-system]
+requires = ["setuptools>=42", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["ftlab*"]
+
+[tool.setuptools.package-data]
+ftlab = ["viewer_template.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

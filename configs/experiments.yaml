@@ -1,0 +1,122 @@
+# Experiment matrix for MemoryLabFlow.
+#
+# Each row expands to one spec per sequence length. `tier` is the smallest machine
+# (total RAM in GB: 8, 16 or 32) the row is meant for; `start` keeps rows with
+# tier <= this machine's tier. `expectation` is written for a 16 GB M1 and is only
+# a note: the report records what actually happened.
+#
+# Rows 3 (full_ft_05b_gc_adafactor), 5 (lora_scratch_05b), 10 (qlora_mlx_15b) and
+# 13 (lora_mlx_15b) of PLAN.md are left out by decision on 2026-12-06. Training uses
+# Hugging Face implementations only (Trainer, PEFT, bitsandbytes), so PLAN.md's MLX
+# 4-bit rows became bitsandbytes NF4 rows: qlora_mlx_3b -> qlora_3b_gc and
+# qlora_mlx_7b -> qlora_7b_gc.
+
+defaults:
+  max_steps: 30
+  lr_full: 1.0e-5
+  lr_lora: 2.0e-4
+  lora:                 # 2026-12-07: r=8, alpha=16, attention q and v only (was r=16, alpha=32, all 7)
+    r: 8
+    alpha: 16
+    dropout: 0.05
+    targets: [q_proj, v_proj]
+
+# All Qwen2.5 sizes (and the tiny smoke model) share one tokenizer, so data is
+# filtered once per family and sequence length.
+families:
+  qwen2.5:
+    tokenizer: Qwen/Qwen2.5-0.5B-Instruct
+
+# 4-bit (QLoRA) rows: NF4 with double quantisation, bf16 compute, and PEFT's
+# prepare_model_for_kbit_training (which upcasts the non-quantised weights to fp32).
+qlora:
+  quant_type: nf4
+  double_quant: true
+
+smoke:
+  model: trl-internal-testing/tiny-Qwen2ForCausalLM-2.5
+  max_steps: 3
+  train_rows: 1000      # filter only the first N BillSum train rows
+  train_examples: 8
+
+experiments:
+  - name: full_ft_05b
+    model: Qwen/Qwen2.5-0.5B-Instruct
+    method: full
+    grad_ckpt: false
+    optimizer: adamw
+    seq_lens: [2048]
+    tier: 8
+    expectation: near the limit; may OOM or swap
+
+  - name: full_ft_05b_gc
+    model: Qwen/Qwen2.5-0.5B-Instruct
+    method: full
+    grad_ckpt: true
+    optimizer: adamw
+    seq_lens: [2048]
+    tier: 8
+    expectation: fits; shows activation savings
+
+  - name: lora_05b
+    model: Qwen/Qwen2.5-0.5B-Instruct
+    method: lora
+    grad_ckpt: false
+    optimizer: adamw
+    seq_lens: [2048, 4096]
+    tier: 8
+    expectation: baseline
+
+  - name: full_ft_15b
+    model: Qwen/Qwen2.5-1.5B-Instruct
+    method: full
+    grad_ckpt: true
+    optimizer: adamw
+    seq_lens: [2048]
+    tier: 16
+    expectation: expected to fail (about 18 to 24 GB of weights, gradients and Adam state)
+
+  - name: lora_15b
+    model: Qwen/Qwen2.5-1.5B-Instruct
+    method: lora
+    grad_ckpt: false
+    optimizer: adamw
+    seq_lens: [2048]
+    tier: 16
+    expectation: fits
+
+  - name: lora_15b_gc
+    model: Qwen/Qwen2.5-1.5B-Instruct
+    method: lora
+    grad_ckpt: true
+    optimizer: adamw
+    seq_lens: [2048, 4096]
+    tier: 16
+    expectation: fits, slower
+
+  - name: lora_3b_gc
+    model: Qwen/Qwen2.5-3B-Instruct
+    method: lora
+    grad_ckpt: true
+    optimizer: adamw
+    seq_lens: [2048]
+    tier: 16
+    expectation: borderline
+
+  - name: qlora_3b_gc
+    model: Qwen/Qwen2.5-3B-Instruct
+    method: qlora
+    grad_ckpt: true
+    optimizer: adamw
+    seq_lens: [2048]
+    tier: 8
+    expectation: fits
+
+  - name: qlora_7b_gc
+    model: Qwen/Qwen2.5-7B-Instruct
+    method: qlora
+    grad_ckpt: true
+    optimizer: adamw
+    seq_lens: [2048]
+    tier: 16
+    expectation: the "7B on a laptop" row

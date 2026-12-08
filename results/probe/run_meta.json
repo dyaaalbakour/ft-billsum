@@ -1,0 +1,29 @@
+{
+  "machine": {
+    "chip": "Apple M1 Max",
+    "model": "MacBookPro18,4",
+    "total_ram_gb": 32.0,
+    "macos": "27.2",
+    "python": "3.13.4",
+    "gpu_limit_gb": 24.960006713867188,
+    "versions": {
+      "torch": "2.15.0",
+      "transformers": "5.26.0",
+      "peft": "0.22.0",
+      "accelerate": "1.16.0",
+      "bitsandbytes": "0.50.2",
+      "datasets": "5.2.0",
+      "metaflow": "2.19.41"
+    }
+  },
+  "data_counts": {
+    "2048": {
+      "path": "/Users/dyaa.albakour/workspace/ft-billsum/runs/20261207_112520/data/Qwen__Qwen2.5-0.5B-Instruct/len2048/train.jsonl",
+      "kept": 8162,
+      "scanned": 18949,
+      "kept_pct": 43.073513114148504,
+      "written": 8,
+      "mean_tokens": 1690.0
+    }
+  }
+}

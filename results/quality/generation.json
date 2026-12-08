@@ -1,0 +1,7 @@
+{
+ "Qwen/Qwen2.5-0.5B-Instruct": null,
+ "Qwen/Qwen2.5-1.5B-Instruct": null,
+ "Qwen/Qwen2.5-3B-Instruct": null,
+ "Qwen/Qwen2.5-0.5B-Instruct + LoRA 300": 137.8174092080444,
+ "openrouter:anthropic/claude-sonnet-5.5": 40.45477695798036
+}

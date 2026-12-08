@@ -1,0 +1,33 @@
+# Single-instruction prompts for BillSum summarisation (no examples in the prompt).
+#
+# The user turn is "<instruction>\n\nTitle: <title>\n\nBill text:\n<text>"
+# (data.user_message), wrapped in the model's chat template; the target is the reference
+# summary.
+#
+# `instruction` is the candidate used for training data and for every evaluation. It is
+# fixed to `style_length` by decision (2026-12-07): there is no prompt check. The other
+# candidates are kept as a record of what was considered.
+#
+# The candidates avoid "US Congressional": ca_test holds California bills.
+# Reference style (train/test, Congressional Research Service): about two thirds open with
+# "<Short Title> - Amends/Directs ...", provisions listed as (1), (2); median ~120 words.
+# ca_test (California Legislative Counsel) mostly opens "Existing law ... This bill would",
+# median ~240 words.
+
+instruction: style_length
+
+candidates:
+  plain: Summarise the following bill.
+
+  style: >-
+    Summarise the following bill in the style of an official legislative summary. If the
+    bill has a short title, start with it, followed by " - ". Then say what the bill does,
+    starting with verbs such as "Amends", "Requires", "Directs", "Authorizes" or
+    "Prohibits", and list its main provisions as (1), (2), (3). Be factual and neutral.
+
+  style_length: >-
+    Summarise the following bill in the style of an official legislative summary. If the
+    bill has a short title, start with it, followed by " - ". Then say what the bill does,
+    starting with verbs such as "Amends", "Requires", "Directs", "Authorizes" or
+    "Prohibits", and list its main provisions as (1), (2), (3). Be factual and neutral.
+    Keep it under 200 words.
