@@ -1,10 +1,7 @@
 # ft-billsum
+Experiments of fine-tuning Qwen to produce summaries of Bills using the BillSum Dataset. 
 
-How much memory does each LLM fine-tuning technique save, what does it cost in speed, and
-what is the largest model a laptop can fine-tune? A small Metaflow flow measures it on an
-Apple Silicon MacBook: Qwen2.5 models (0.5B to 7B) fine-tuned on BillSum legal
-summarisation with full fine-tuning, LoRA, gradient checkpointing and 4-bit QLoRA, using
-Hugging Face's Trainer, PEFT and bitsandbytes, one experiment at a time.
+
 
 ## Run
 
@@ -21,9 +18,21 @@ make viewer    # results/quality/viewer.html: model comparison and per-bill toke
 ```
 
 Everything is local: the Makefile sets a local Metaflow datastore and metadata, so no AWS
-credentials are needed. Results land in `results/results.jsonl` and `results/summary.md`.
+credentials are needed. 
 
-## Results
+## Baselines and finetuning Results 
+
+Detailed report here: [results/quality/summary.md](results/quality/summary.md)
+An intereactive HTML demo is available here: [results/quality/viewer.html](results/quality/viewer.html)
+
+
+## Memory Lab Results
+
+How much memory does each LLM fine-tuning technique save, what does it cost in speed, and
+what is the largest model a laptop can fine-tune? A small Metaflow flow measures it on an
+Apple Silicon MacBook: Qwen2.5 models (0.5B to 7B) fine-tuned on BillSum legal
+summarisation with full fine-tuning, LoRA, gradient checkpointing and 4-bit QLoRA, using
+Hugging Face's Trainer, PEFT and bitsandbytes, one experiment at a time.
 
 <!-- results:start -->
 | spec | method | model | seq | grad ckpt | status | trainable | est. GB | est. logits GB | peak MPS driver GB | peak MPS alloc GB | peak RSS GB | step s | tok/s | loss first -> last |
